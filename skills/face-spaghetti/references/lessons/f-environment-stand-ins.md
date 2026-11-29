@@ -14,3 +14,5 @@
 | 「进程退出时写的日志文件是 0 字节」 | 事件在退出路径 flush；探针先 `taskkill` 再读文件，读到的是未落盘的尾巴 | 动作前先开进程句柄，等真实退出（`GetExitCodeProcess`）再读；空文件先判「杀早了」，别记成宿主缺陷 |
 | 「两侧控件 rect 差 1px，代码怎么都对不上」 | 测量子进程 DPI-unaware，跨进程读窗口 rect 被 DPI 虚拟化；physical px 与 virtual px 混用 | 几何判据固定测量进程 DPI awareness（PER_MONITOR_AWARE_V2）并声明物理像素；系统性 1px 先当测量伪影，改探针再说 |
 | 「新加的 hook 环恒为空，产品明明调用了这个 API」/「换了同族的另一个函数，环里全是另一个 fn」 | IAT hook 对**未导入**的 API 静默不装；产品走的是同族的另一个函数（如 `TextOutW` vs `DrawTextW`） | 暴露 installed 位并在 lane 先断言「该装的都装了」；hook 表与导入表交叉核对（I44） |
+| 「并行两条 lane 各自 `build --bin`，一条的产物在收口时不见了」 | 并行 lane 共享同一个 `target/` 或 `build/` 目录：另一条 lane 的构建会按指纹清理 / 替换同目录产物；「子代理说产物在」不等于它现在还在 | 收口一律**重建再跑仪器**（全量门禁本身会重建；单 lane 复跑前手动 build），把「产物存在」当断言时写 md5 + 时间戳自证，不写「刚才跑过」 |
+| 「同一语料昨天 0.05 s、今天 30 s，实现没改」/「加对话料而已，怎么多了 1 s」/「并发跑两条 lane，报 `NotFound`」 | 探针自身开销与共享目录都在判据之外：无缓冲 stdout（`_IONBF`）下 `printf("%s")` 打印 70 KB 就是 7 万次写；Windows 上每个异常退出的子进程约 0.1 s（未设 `SetErrorMode` 5 s+）；`work/<lane>/scripts/` 这类目录被并发实例互删 | 探针大 payload 一次 `fwrite`；全部 case 合**一个**带 pid 的脚本、按「每条命令恒一行」切片保留归属，进程启动数写进 `PASS` 行；abort 对数与启动数一起算进 lane 耗时预算，耗时异常先怀疑仪器而不是实现 |
