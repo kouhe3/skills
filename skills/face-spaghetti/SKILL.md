@@ -132,6 +132,8 @@ description: Spaghetti 代码库（遗留、无文档/无测试、反编译产�
 
 **两条最便宜的可达性否决**（规划 storer / parser 一类 lane 前各 grep 一次）：① 构造器里有 `set_context(G())` 一类的**上下文 CHECK**——非 actor 即 abort，整个面离线不可达，替身绕不开；② 同名模板**只有声明没有定义**（用即链接失败），没有可判的字节格式。两者都要先跑一行探针再决定 lane 成不成立，并把结论写进覆盖边界。
 
+**模板面再加一道实例化门**：排 storer / parser lane 前跑 20 行 TU + `g++ -fsyntax-only` 实例化 `serialize(X)` / `parse(X, TlParser)`——嵌套类型会把 `context()` 与写死具体类型的签名（`store_background(…, LogEventStorerCalcLength&)`）带进实例化图，顶层干净也可能整份 `blocked`；`blocked` 一律贴编译器原文当触发点。
+
 **`blocked` 也要留机器触发点**：写不出判据的半边别只写一句 `blocked`——留一条编译期断言（`static_assert(is_final<X>)` 一类）或一次 abort 探针，让「上游把可测性改掉」自己变红；否则要不要重判全靠人记得，而人一定会忘。
 
 语料有**结构盲区**（采集层过滤、宿主从未调用）时先造契约探针：固定序列点遍每个入口、两侧各跑一遍。它比补语料便宜，还能抓「跑通但 ABI 错」——录制只证明被观测到的调用（`references/instruments.md` §0.3）。
