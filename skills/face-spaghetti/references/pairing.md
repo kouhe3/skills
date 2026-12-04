@@ -30,7 +30,7 @@
 
 | 位置 | 用什么 | 何时 |
 |---|---|---|
-| 取证 | `/prototype`、`/research` | 循环内（`SKILL.md` §2.2 Probe 的同族手段） |
+| 取证 | `/prototype`、`/research` | 循环内（`references/loop.md` §2.2 的同族手段） |
 | 账本 | `/domain-modeling`、`/to-tickets`、`/triage` | 术语 `已证` 后、backlog 发布时 |
 | 交付 | `/to-spec`、`/implement`、`/tdd`、`/code-review` | 事实 `已证`、判据二值之后 |
 
@@ -40,7 +40,7 @@
 
 | 模式 | 输入 | 擅长 | 在屎山里 |
 |---|---|---|---|
-| 探针 / 原型（先做后定） | 被测物 + 廉价可运行物 | 行为、格式、状态迁移、UI 形状 | **首选**；`/prototype` 与 `SKILL.md` §2.2 的一次性探针同族 |
+| 探针 / 原型（先做后定） | 被测物 + 廉价可运行物 | 行为、格式、状态迁移、UI 形状 | **首选**；`/prototype` 与 `references/loop.md` §2.2 的一次性探针同族 |
 | 研究 | 一手文档 / 源码 / 规范 | SDK / 平台 / 协议语义 | 可用；结论按 `SKILL.md` §4 定级 |
 | 访谈 | 用户脑中的决定 | 范围、优先级、验收口径、取舍、命名 | **受限**：只问用户拥有的；机制问题不问 |
 
@@ -50,7 +50,7 @@
 
 1. 动生产代码 / 改共享状态前，先落 `待证` 行（假设 + 互斥预测 + 判据）；原型本身就是这一轮的 probe。
 2. 原型放 gitignored 探测目录或 `probe/<name>` 分支；仓库已有 `/prototype` 约定的（`prototype/<name>` 分支），按仓库约定，路径写进 `docs/agents/face-spaghetti.md`。
-3. 原型的结论进台账；`/prototype` 的「capture it when done」与 `SKILL.md` §2.4 Promote 是同一动作——原型留档，只把已证决定折进正式代码。
+3. 原型的结论进台账；`/prototype` 的「capture it when done」与 `references/loop.md` §2.4 Promote 是同一动作——原型留档，只把已证决定折进正式代码。
 4. 原型若只回答「用户想要什么」，结论是**决定**，不是 fact；写进 plan / glossary，不占 `已证`。
 
 `/prototype` 默认把原型放在被测模块旁边；屎山里按探针隔离优先（独立目录 / gitignored / `probe/<name>` 分支），仓库已有明确约定时从约定。两边冲突时，隔离规则赢——原型写脏生产树比丢上下文更贵。
@@ -80,7 +80,7 @@
 
 | 账 | 记什么 | 落点 | 谁写 |
 |---|---|---|---|
-| 事实账 | 二值 claim、等级、出处、状态 | `docs/facts.md` | `SKILL.md` §8 |
+| 事实账 | 二值 claim、等级、出处、状态 | `docs/facts.md` | `references/ledger.md` |
 | 定义域 | `measured` / `unmeasured` 判据覆盖 | `docs/coverage-domain.md` | 本 skill `references/coverage-domain.md` |
 | 领域语言 | glossary 术语、ADR 取舍 | `GLOSSARY.md`、`docs/adr/` | `/domain-modeling`，只收 `已证` |
 | 工作队列 | backlog、tickets、triage 标签 | `docs/agents/issue-tracker.md` 指定处 | `/triage`、`/to-tickets` |
@@ -118,7 +118,7 @@
 1. plan 头部 gate 是 `passed`，相关任务行带 `依据：F##`；
 2. 判据定义域表已交，未测项有 blocker；
 3. 接 `/to-spec`（多会话）或 `/implement`（单会话）；每张 ticket 带 fact id 与判据命令；
-4. 实现完 `/code-review`，按 `SKILL.md` §2.4 Promote 回写台账。
+4. 实现完 `/code-review`，按 `references/loop.md` §2.4 Promote 回写台账。
 
 **上游 → 本 skill**（spec / ticket / 原型里出现事实缺口）：
 

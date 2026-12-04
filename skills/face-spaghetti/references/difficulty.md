@@ -89,3 +89,24 @@
 **并行的验收在一次全量里做**：两条 lane 各自 `--only` 绿不算数；必须跑一次全量门禁并把 `worktree_dirty=false` 的快照落盘，否则「两条 lane 互不污染」始终是假设（也顺便证明新 lane 被自动发现收进了名单）。
 
 **编排者独占**：fact id 分配（子代理用占位 id，落账时统一分配并回告）、跨 lane 冲突裁决、阶段门重跑。并行子代理不得自行分配 fact id。
+
+## 9. 改造手册（把不可判改成可判）
+
+**派单的验收口径**：task 里写死「固定语料 + 禁止改语料 + 自证命令（如 `git diff --stat <语料目录>` 为空）+ 撞到判据自相矛盾就回报，不许改判据」。语料随实现推进而变，子代理无权改判据——否则它会用放宽判据的方式「达标」。
+
+
+**虚接口即 seam**：被测类若用纯虚回调接外部依赖（存储、传输、时钟源），写一个内存实现就能驱动它的真实现，不需要 actor 也不需要真文件——`TQueue` 的 `StorageCallback` 让「需要 actor」降级成一条 `TQueueMemoryStorage` 的 lane，`SessionConnection` 的假 `RawConnection` 同理。先看构造函数与虚函数表，再判 `blocked`；判成 `blocked` 的代价是整条 lane 消失。
+
+**线程本地 / 事件循环依赖先过四问**：对象用 `SchedulerLocalStorage` / `thread_local` / actor 回调时，虚接口不再是 seam——先答 ① 构造要不要 `Scheduler::instance()` 非空（主线程在 `ConcurrentScheduler::start()` 之后仍是 null，构造直接空指针；整段必须跑在该线程的 guard / actor 里）② 依赖能否预建（库 / 文件 / 对象要先造好，否则 `LOG(FATAL)`）③ 唯一可用的 scheduler id（单线程调度器上只能传 0，默认的 1 不存在）④ 事件循环怎么被唤醒（`loop()` 不会自己再跑，播完异步要 `set_timeout_in` 自唤醒，否则永远看不到完成）。四问答全 = 可判，探针形态固定成「actor 内 + 边界值一律打 `n/a` 行」；缺一项再判 `blocked`，不要用「需要 actor」直接结案——本机实测这类对象全部能离线驱动。
+
+**两条最便宜的可达性否决**（规划 storer / parser 一类 lane 前各 grep 一次）：① 构造器里有 `set_context(G())` 一类的**上下文 CHECK**——非 actor 即 abort，整个面离线不可达，替身绕不开；② 同名模板**只有声明没有定义**（用即链接失败），没有可判的字节格式。两者都要先跑一行探针再决定 lane 成不成立，并把结论写进覆盖边界。
+
+**模板面再加一道实例化门**：排 storer / parser lane 前跑 20 行 TU + `g++ -fsyntax-only` 实例化 `serialize(X)` / `parse(X, TlParser)`——嵌套类型会把 `context()` 与写死具体类型的签名（`store_background(…, LogEventStorerCalcLength&)`）带进实例化图，顶层干净也可能整份 `blocked`；`blocked` 一律贴编译器原文当触发点。
+
+**`blocked` 也要留机器触发点**：写不出判据的半边别只写一句 `blocked`——留一条编译期断言（`static_assert(is_final<X>)` 一类）或一次 abort 探针，让「上游把可测性改掉」自己变红；否则要不要重判全靠人记得，而人一定会忘。
+
+语料有**结构盲区**（采集层过滤、宿主从未调用）时先造契约探针：固定序列点遍每个入口、两侧各跑一遍。它比补语料便宜，还能抓「跑通但 ABI 错」——录制只证明被观测到的调用（`references/instruments.md` §0.3）。
+
+被测对象消费数据文件（关卡、脚本、录制、配置包）时，先造**合成输入夹具**：容器 round-trip 逐字节 + oracle 加载读回，对象与输入由你定（instruments §0.8）。
+
+每问的判法、五项任务表、A–D 分级与选路：本文件 §0–§8。

@@ -357,6 +357,15 @@
 
 前五条会**静默**给出错误语料（不报错、只是内容不对），后五条会给出**假分歧**。两类都要在第一条 DIFF 出现时先过一遍这张表，再怀疑被测实现。
 
+## 0.14 生成式 schema 的世代门（TypeTree / IDL / schema generator）
+
+适用：用新工具从旧产物生成结构（UnityPy `TypeTreeGenerator`、protobuf/IDL 反推、数据库 schema 生成器）。
+
+- 生成器常按**当前版本**布局产出；旧产物可能缺字段、多字段、顺序不同。解析在某个字段失败（如 `EOFError read_str out of bounds`）先怀疑工具世代，不怀疑数据损坏。
+- 用产物自己的布局做 curated parser；不要用生成树硬啃旧格式。
+- 必须留 **sentinel**：结束偏移、已知引用/PPtr 集合、记录数、magic/常量。sentinel 不过 = 解析不可信，不得进台账。
+- 生成树与 curated parser 并存时，用同一 fixture 对拍；数值回归只证明公式实现，不证明原版运行行为。
+
 ## 1. 自证清单
 
 仪器自己错时报出的"目标缺陷"是它自己的缺陷，而且**不报错、只给结论**。所以自证写进流程，不靠运气。
@@ -415,6 +424,8 @@
 | I49 | **纯函数 lane 的第三重校验：独立公式反算 oracle** | C++ oracle 对 Rust 的两侧相等只证明「两边一样」，不证明 oracle 真在跑文档写的那条算法（探针把输入喂错、调错重载都会让两侧一起错）。做法：仪器里用一段独立的最小实现（Python 十几行：符号扩展 + 掩码、哈希累加、base64 分组）按文档重算每个 case，与 oracle 输出逐条比对；不一致先修探针。附带判据：空输入、边界值单独断言 | 只比两侧就宣布「算法已复刻」；独立实现照抄探针的结构（等于同一份错）；把反算写进产品代码路径 |
 | I50 | **异步契约要串行驱动，不要盲泵事件循环** | promise / callback 接口（`SqliteKeyValueAsync` 一类）的完成顺序**不是提交顺序**：三个 op 的 promise 打印顺序实测是 get→set→erase，盲泵事件循环只能得到不确定的 narration。做法：一次发一个 op，promise 回来再发下一个（串行驱动）；「延迟 flush / 批合 / 并发投递顺序」单列不可判项并写回流条件。代价是耗时 = op 数 × 定时 flush（10 ms），可接受；promise 载荷（字符串/错误）本身就是判据，不要另加「等 1 s 再看状态」 | 用「等一会儿再看」代替等 promise（时序相关判据必抖）；把 promise 合批当实现差异；并发投递后按打印顺序断言 |
 | I51 | **wire 往返：用 oracle 自产的字节回灌两侧** | 两侧各自 `store` 再比字节只判写侧；读侧要用**对方写的字节**驱动，否则无 oracle 参与的读侧判据是自说自话 | 判据三件：`st` 逐字节（+ 独立的最小实现重算）、`p` 用 oracle 自己 `st` 出来的字节喂两侧 parser（`link` 阶段）、负路径 `ok=0 errpos=<n>`；`link` 的脚本清理放在 FLOOR **之后**（先删会让 FLOOR 找不到脚本而假红）；派生预测（`st`/`p`/`link`）要计入 `selftest N cells` 的数，别只数手算 cell |
+
+| I52 | **Rust 的 `panic = "abort"` 会把「abort 判据」拖进 WER，连 timeout 也失效** | 带 `panic=abort` 的 profile 里，`assert!`/`panic!` 走 `__fastfail` → WerFault；即使父进程设了 `timeout`，崩溃进程把 stdout/stderr 管道句柄交给 WER，`subprocess.run(capture_output=True)` 会一直等 EOF——实测一条 lane 挂满 600 s 被外部杀掉，还留下锁住自己 exe 的无线程僵尸。C++ 侧的 `SetErrorMode` 只压它自己那半边的 WER（I48）。 | 带 `--check` 的 Rust bin 里装 panic hook：`std::panic::set_hook(Box::new(\|info\| { eprintln!("{info}"); std::process::exit(3); }))`，与 C++ `abort()` 同观感（非零退出、stdout 为空），lane 从 69 s 降到 1.5 s；僵尸占住 exe 导致 `cargo build` 报 `拒绝访问` 时，把 exe `mv` 走即可（`taskkill`/`Stop-Process` 对「状态 Unknown、用户名暂缺」的僵尸无效） |
 
 **放弃条件**：当一台仪器的准备成本超过它要回答的问题时，**换尺度**，不要换更硬的仪器。为拿一个定时器参数上调试器、被无关模块的加载事件反复打断，不如用「屏幕小块按固定间隔采样、统计画面变化率」——三行代码就能回答"渲染是按需重绘还是固定 tick"。
 
