@@ -366,6 +366,20 @@
 - 必须留 **sentinel**：结束偏移、已知引用/PPtr 集合、记录数、magic/常量。sentinel 不过 = 解析不可信，不得进台账。
 - 生成树与 curated parser 并存时，用同一 fixture 对拍；数值回归只证明公式实现，不证明原版运行行为。
 
+## 0.15 字节码（IL）仪器与运行时注入口
+
+- **IL 转储没有类型过滤**：`ilspycmd 10.1.1` 的 `-t` 在 `-il` 模式下被忽略，只能整库转储（1.0 实测 121k 行 / 2.1k 方法）。转储一次、缓存键 = 二进制 sha256 + 工具版本，按 `Class::Method` 切块；方法级断言不重复转储。
+- **操作数比较要精确**：数值按打印文本严格相等（`0.5` 不能命中 `0.585`；整数有时打印成 `0.0`、有时 `10`）；文本操作数才用子串。断言取「有序子序列（opcode + 操作数）」+「setter 前立即数」两种形态，每个仪器配一条「改常量必红」的负例。
+- **层级**：IL 断言证明的是「字节码里的常量与调用序」，不是运行行为；公式的数值回归仍只算 L2，运行时才有 L3。
+- **运行时注入口**：在目标程序集里插 hook 时，新增程序集用目标自带的 mscorlib/UnityEngine 编译（`csc -nostdlib -r:<game>/Managed/*.dll`），patcher 只插 `ldarg.0; call`；hook 必须**自持**（`new GameObject` + `DontDestroyOnLoad` + 自己的 MonoBehaviour.Update）——挂在场景对象上的 Update 在场景切换时消失。
+- **入口 hook ≠ 结果 hook**：状态在方法体内才组装时（装配刚体、创建关节），入口读到的还是半成品（实测 `StartContraption` 入口 joints=0）；要读组装结果，在每个 `ret` 前插 hook，并把**指向该 ret 的分支重定向**到插入的第一条指令，否则早退分支会跳过 hook。
+- **被 patch 程序集引用的名字 = hook 程序集名 = 输出文件名**：编译产物叫 `PigProbe_new.dll` 时，patch 后目标引用 `PigProbe_new`，部署成 `PigProbe.dll` 会启动即 `FileNotFoundException`。输出名与部署名一致，不要另起名。
+- **无人值守**：目标程序的启动对话框（分辨率/画质）会让自动化卡死。能构建期关就关（Unity 3.x：`PlayerSettings.displayResolutionDialog = ResolutionDialogSetting.Disabled`），不能关就算进每次运行成本；同时 `Application.runInBackground = true`，否则窗口失焦即暂停。
+- **固定步采样**：trace 按 `Time.fixedTime` 变化采（一物理步一样本），`t` 相对起点；按 Update/帧计数采会在高帧率下重复、低帧率下跳步，两个进程对不齐。缺样本按覆盖率判（<98% 记 `UNMEASURED`），不按「缺一即红」。
+- **构造期随机源**：构建会消耗 `UnityEngine.Random` 的实现（气球位置、弹簧长度）必须在构建前固定 seed；否则 load-state 每个进程都不同，A/A 地板无穷大。
+- **`Time.deltaTime` 通道不作跨运行判据**：游戏的动力件在 Update/FixedUpdate 里乘 `deltaTime`，帧时序一变输入就变（实测同构建重跑 velocity 差 2–5%）；输入改为在固定物理步施加的冲量/力，`deltaTime` 驱动的开关只作定性观察。
+- **一次一进程**：物理/关节这类全局状态，多个用例同进程会互相污染（实测同场景切换两个关节得到互相矛盾的阈值）；配置驱动、每进程只跑一个用例。
+
 ## 1. 自证清单
 
 仪器自己错时报出的"目标缺陷"是它自己的缺陷，而且**不报错、只给结论**。所以自证写进流程，不靠运气。
