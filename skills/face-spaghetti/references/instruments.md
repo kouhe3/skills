@@ -373,12 +373,29 @@
 - **层级**：IL 断言证明的是「字节码里的常量与调用序」，不是运行行为；公式的数值回归仍只算 L2，运行时才有 L3。
 - **运行时注入口**：在目标程序集里插 hook 时，新增程序集用目标自带的 mscorlib/UnityEngine 编译（`csc -nostdlib -r:<game>/Managed/*.dll`），patcher 只插 `ldarg.0; call`；hook 必须**自持**（`new GameObject` + `DontDestroyOnLoad` + 自己的 MonoBehaviour.Update）——挂在场景对象上的 Update 在场景切换时消失。
 - **入口 hook ≠ 结果 hook**：状态在方法体内才组装时（装配刚体、创建关节），入口读到的还是半成品（实测 `StartContraption` 入口 joints=0）；要读组装结果，在每个 `ret` 前插 hook，并把**指向该 ret 的分支重定向**到插入的第一条指令，否则早退分支会跳过 hook。
+- **跨引擎版本的探针复用**：编译器引用玩家**自己的** `Managed/` 程序集，引擎版本不绑编译器（3.5.6 的 gmcs 同一份源码编过 4.1.2f1 与 4.2.1f4 的玩家）；先跑 patcher，`skip <Class::Method> (not in this build)` 是**版本分支信号**，不是通过——按新 IL 调钩子后再判。新增钩子后要重打目标并**同步变异还原用的备份**，否则还原闸会把重打后的产物换回旧版。
 - **被 patch 程序集引用的名字 = hook 程序集名 = 输出文件名**：编译产物叫 `PigProbe_new.dll` 时，patch 后目标引用 `PigProbe_new`，部署成 `PigProbe.dll` 会启动即 `FileNotFoundException`。输出名与部署名一致，不要另起名。
+- **销毁/切场景前先禁用持有引用的组件**：探针销毁预览对象或 `LoadLevel` 时，若某个 manager 仍引用被销毁对象，它的 `Update` 每帧抛 NRE，症状是**所有 `Contraption.Update` 停摆**、日志停在该动作后一行、进程挂着错误对话框。销毁前先 `enabled=false` 关掉引用者；「日志刚好停在某个动作之后」优先怀疑这一类，而不是被测物行为。
 - **无人值守**：目标程序的启动对话框（分辨率/画质）会让自动化卡死。能构建期关就关（Unity 3.x：`PlayerSettings.displayResolutionDialog = ResolutionDialogSetting.Disabled`），不能关就算进每次运行成本；同时 `Application.runInBackground = true`，否则窗口失焦即暂停。
 - **固定步采样**：trace 按 `Time.fixedTime` 变化采（一物理步一样本），`t` 相对起点；按 Update/帧计数采会在高帧率下重复、低帧率下跳步，两个进程对不齐。缺样本按覆盖率判（<98% 记 `UNMEASURED`），不按「缺一即红」。
 - **构造期随机源**：构建会消耗 `UnityEngine.Random` 的实现（气球位置、弹簧长度）必须在构建前固定 seed；否则 load-state 每个进程都不同，A/A 地板无穷大。
 - **`Time.deltaTime` 通道不作跨运行判据**：游戏的动力件在 Update/FixedUpdate 里乘 `deltaTime`，帧时序一变输入就变（实测同构建重跑 velocity 差 2–5%）；输入改为在固定物理步施加的冲量/力，`deltaTime` 驱动的开关只作定性观察。
 - **一次一进程**：物理/关节这类全局状态，多个用例同进程会互相污染（实测同场景切换两个关节得到互相矛盾的阈值）；配置驱动、每进程只跑一个用例。
+- **要取实参就打在实际调用点**：只插 `ldarg.0` 只能拿 `this`；要拿调用参数（如 `Rigidbody::AddForceAtPosition` 的力向量）就在该 `call` 前把栈顶结果存进新增局部再回压——`stloc temp; ldarg.0; ldloc temp; call Hook; ldloc temp`，栈净变化为 0、原调用照常。不要重实现公式再去比：那是拿自己的复刻校自己的复刻，只有调用点的实参才是游戏的答案。同一方法有多个调用点时按分支语义选（风扇的 rotor 回推分支在前、主线在后，取最后一个）。
+- **返回值钩子要原样回压**：读方法返回值时在每个 `ret` 前插 `stloc tmp; ldarg.0; ldloc tmp; call Hook; ldloc tmp`，并把**指向该 `ret` 的分支重定向**到 `stloc`；`dup` 会把参数顺序弄反，早退分支会绕过钩子。实测力律的速度项就是 `MotorWheel::SpeedInDirection` 的返回值——只有钩计算本身能对上，事后按 `dot(v,right)` 复算会差（该方法还会扣掉碰撞体速度）。
+- **同一步内的多次调用按日志顺序配对**：同一方法会被 `FixedUpdate`（力律）与 `Update`（表现）在**一个固定步**各调一次；只按 `t=` 取最后一条会拿到表现那条。取**力计算之前**写出的那条（解析时顺序扫描、遇 `FORCE` 行才消费），不要按时间戳去重。
+- **被方法体后半段覆盖的字段不能事后读**：`colliderRigidbody` 在力计算**之后**才刷新，在调用点读到的是下一步的值（力实际用的是上一步的）；输入字段若在方法体内被写，就在写之前取值，或改钩计算本身，不要钩结果点。
+- **字段是一次性的、初始化是多轮的**：`InitializeEngine` 在一次 `StartContraption` 里被调用多轮（先看到合并后的组件，随后是拆开的中间态：`0/100`、`100/100`、`20/100`），最后一轮**不等于**生效值——实测 dump 与观测到的力只对得上第一轮。取值前先把每一轮都记下来，再定「哪一轮算数」，不要默认后者覆盖前者。
+- **`Object.Destroy` 下一帧才生效**：「停止后无残留」这类判据必须在**下一个固定步**读；同帧读会得到旧状态（实测 `StopContraption` 同帧 `parts=9`，下一固定步 `parts=0`）。同理，`FindObjectsOfType` 在销毁待决时仍能看到对象。
+
+## 0.16 序列化面探针（wire / 变长头）的四个坑
+
+给 `store`/`parse` 这类模板对造差分 lane 时，判据模型错一处整轮就偏，且偏法很有规律（实测：TDLib 面，2026-12）。四个都是**模型错**，不是实现错——先让 `--selftest` 用独立 Python 模型建 wire、逐字段反算 oracle 行，再比第二实现。
+
+- **空容器占位**：空字符串 / 空 vector 的头不是零字节。TL 的字符串头恒占 4 字节（`00000000`）、空 vector 占 4 字节计数，所以「字段全零的默认对象」是 12 或 20 字节。❌ 按「空串 1 字节」建模；✅ 先让 oracle 打默认对象的 `len=` 与 `bytes=`。
+- **短形式只额外消耗对齐量**：短串头那 4 字节里已含 0..3 字节数据，解析器只额外 `check_len((len >> 2) << 2)`，所以截断判定落在**头之后**（实测 8 字节 wire 里声明 5 字节的串 → `errpos=8`，不是 4）。❌ 把「头 + len 字节」当消费量。
+- **宏生成的 flags word，错误位置在 word 之后**：`END_PARSE_FLAGS` 先读完整 word 再 `set_error`，内层 flags 非零时 `errpos` 是「word + 4」（实测 24 而不是 20）。❌ 按 word 起点推位置。✅ 位置以 oracle 输出为准，不推导。
+- **版本门只在解析侧**：调用链里真的调了 `version()`（`*Id::parse`、实体解析）才需要带 `version()` 的 wrapper；纯 `store`/`parse` 模板用裸 parser 就能实例化。❌ 见 `version()` 就上 wrapper；✅ 先 `-fsyntax-only` 试裸 parser，失败再加（这正是 `--screen` 步的用途）。
 
 ## 1. 自证清单
 

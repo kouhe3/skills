@@ -14,6 +14,9 @@ NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 FRONTMATTER_RE = re.compile(r"^---\n(.*?)\n---\n", re.S)
 TOP_KEY_RE = re.compile(r"^([A-Za-z0-9_-]+):", re.M)
 REF_RE = re.compile(r"(?:references|scripts|assets)/[A-Za-z0-9_.\-/]+")
+# omp's read spills tool results above 50 KB to an elided artifact; a SKILL.md
+# must stay under that so reading it whole never gets its middle cut out.
+MAX_SKILL_BYTES = 50 * 1024
 
 
 def main() -> int:
@@ -28,6 +31,12 @@ def main() -> int:
             continue
 
         text = path.read_text(encoding="utf-8")
+        skill_bytes = len(text.encode("utf-8"))
+        if skill_bytes >= MAX_SKILL_BYTES:
+            errors.append(
+                f"{skill_dir.name}: SKILL.md is {skill_bytes} bytes "
+                f"(must stay under {MAX_SKILL_BYTES}; read elides larger skill files)"
+            )
         match = FRONTMATTER_RE.match(text)
         if not match:
             errors.append(f"{skill_dir.name}: missing YAML frontmatter")

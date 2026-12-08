@@ -103,6 +103,8 @@
 
 **模板面再加一道实例化门**：排 storer / parser lane 前跑 20 行 TU + `g++ -fsyntax-only` 实例化 `serialize(X)` / `parse(X, TlParser)`——嵌套类型会把 `context()` 与写死具体类型的签名（`store_background(…, LogEventStorerCalcLength&)`）带进实例化图，顶层干净也可能整份 `blocked`；`blocked` 一律贴编译器原文当触发点。
 
+**普查旗标必须与探针一致。** `--screen` 一类一次一 TU 的普查常比真探针少旗标（典型：`-fno-access-control`）；protected/private 报错是普查口径的**假阻塞**，先把 `other` 桶按探针旗标复筛，再记 `blocked`。`ok` 只说模板能实例化，不说能造输入——写探针前仍要读 `.hpp` 的构造 / 访问路径。
+
 **`blocked` 也要留机器触发点**：写不出判据的半边别只写一句 `blocked`——留一条编译期断言（`static_assert(is_final<X>)` 一类）或一次 abort 探针，让「上游把可测性改掉」自己变红；否则要不要重判全靠人记得，而人一定会忘。
 
 语料有**结构盲区**（采集层过滤、宿主从未调用）时先造契约探针：固定序列点遍每个入口、两侧各跑一遍。它比补语料便宜，还能抓「跑通但 ABI 错」——录制只证明被观测到的调用（`references/instruments.md` §0.3）。

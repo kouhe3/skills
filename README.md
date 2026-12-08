@@ -34,7 +34,8 @@ npx skills add kouhe3/skills
 - Agent Skills specification: https://agentskills.io/specification
 - 安装器/目录：https://skills.sh
 - 校验：`python tools/validate_skills.py`
-- 三个 skill 的 `name` 与目录名一致，`description` ≤ 1024 字符，正文 < 500 行；引用文件都在 `references/`、`scripts/` 或 `assets/` 下。
+- 三个 skill 的 `name` 与目录名一致，`description` ≤ 1024 字符，正文 < 500 行，`SKILL.md` < 50 KB（51,200 字节；超过会被 omp 的 read artifact spill 居中省略）；引用文件都在 `references/`、`scripts/` 或 `assets/` 下。
+- CI：GitHub Actions 在 push / PR 上运行 `python tools/validate_skills.py`。
 
 ## License
 
