@@ -18,6 +18,8 @@
 
 - **复用输出协议**：叙事 token 顺序与 `ok`/`errpos`/`left`/`restore` 这类字段名沿用上一 lane；每轮重新发明协议会让仪器无法横向比较，还白花一轮。
 - **最小面**：一个对象或一组同构对象。只有单个字段的对象不值得独立 lane，除非它有自己的错误面（`CHECK`、版本门、派生重算）。
+- **组合 lane**：嵌入已判子 wire 时，子 wire 的活行为仍要在 wrapper 层各留一行——wrapper 派生位（子对象 `is_empty()` 的谓词可能不是你以为的字段）、嵌套 `validate()` 归零改 wrapper 派生位（`st`/`p` 不对称本身是 cell）、嵌套 `CHECK` 经 wrapper 仍可达（abort 对）、嵌套错误位置按 wrapper 偏移落点。完成判据：四类各有一条可观察行；子 wire 的既有 lane 不重判，也不当作 wrapper 已判。
+- **未覆盖分支 lane**：从 SPEC / `unmeasured` 里点名的分支（regenerate、reindex、错误 key、`CHECK` 臂）开 lane 时，语料先写成能触发它的形状，首次 diff 预期是 RED——差行直接给出缺口形状（实测：queue 层用 key 重开明文 binlog，Rust 把新头写在偏移 0、文件 256 vs oracle 352）。补模型后复绿，把该分支从清单划掉；绿了也划掉（该支已实现）。不改探针去迁就缺口。完成判据：清单少一行，或提交信息写明它为什么仍成立。
 - **模板化后才可并行**：观测面冻结（§2.2 并行门）后，lane 之间共享 oracle 与加载器才可派给子代理；共享模型一改，依赖 lane 整批重跑。
 - **反模式**：每轮重写探针骨架；「多跑一个对象」不叫新 lane（复用仪器才算）；lane 之间复制粘贴却各自修订输出格式。
 
@@ -66,7 +68,7 @@ claim 与 plan 任务的术语用 `docs/agents/domain.md` 指向的 glossary 定
 
 **版本分支两侧都要判。** `parse` 里出现 `version()` 门时，语料各给边界两侧（`pv <version> <hex>`），并在参考实现上确认门闭在哪个枚举值；`store` 可能与版本无关——老 wire 读回来被改写成新布局本身就是判据，不是 bug。
 
-**复用共享探针模型先核参数面。** 模型只覆盖它被造出来的那条 lane 的版本 / 模式 / 清洗步骤；`FormattedText` 把 `MentionName` 的 user id 无条件读 8 字节就是这类盲区。窄版本语料要么避开它、把盲区写进 `unmeasured`，要么给模型加参数——那会改所有依赖 lane，必须整批重跑并逐行对旧输出（`lessons/g-same-source.md`）。
+**共享 wire 模型两个方向都先对表**：复用查参数面、新写抄已判 lane 的桥接函数并先过一条默认对象 cell，机制与实例见 `lessons/g-same-source.md`。
 
 **错误状态是粘滞且破坏性的。** 解析器首次 `set_error` 后常把输入指针换到静态零缓冲并把 `data_len`/`left_len` 清零：此后的每个 `fetch_*` 都「成功」读到 0，`errpos` 仍是**第一处失败 fetch 的起点**。所以错误之后读出的字段值是错误处理器的产物，不是格式证据——别用「错位后还能读出字段」反推布局；判据只钉首个错误位置。
 

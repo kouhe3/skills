@@ -37,6 +37,10 @@ npx skills add kouhe3/skills
 - 三个 skill 的 `name` 与目录名一致，`description` ≤ 1024 字符，正文 < 500 行，`SKILL.md` < 50 KB（51,200 字节；超过会被 omp 的 read artifact spill 居中省略）；引用文件都在 `references/`、`scripts/` 或 `assets/` 下。
 - CI：GitHub Actions 在 push / PR 上运行 `python tools/validate_skills.py`。
 
+## 维护
+
+本仓库自己的 skill 优化流程（证据准入、lesson / workflow 归位、草稿与收口）见 [`MAINTENANCE.md`](MAINTENANCE.md)。
+
 ## License
 
 MIT [`LICENSE`](LICENSE).

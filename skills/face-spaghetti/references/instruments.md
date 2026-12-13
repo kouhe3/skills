@@ -161,6 +161,7 @@
 - **替身先判 arena 指针**：记录型替身把实参写进固定 arena（如 16 KiB A/B 区）时，必须拒绝 `arena == NULL`。A/B 之外的 live / human lane 从不分配 arena，第一次真对话框的症状不是「被吞掉」而是进程 AV（秒级退出，看起来像「没有框」）。自证：注入进程弹一次真框 + 读退出码。
 - **失败注入按返回地址定向**：按 API 名失败会先被同 API 的另一条路径（paint vs drag）消费，症状是「fixture hits=1 却没有框」。hook 里用 `_ReturnAddress()` 只在目标调用点返回失败，并把 `ra_last` 写进结果——它能在不上人手的情况下证实 / 证伪触发点（能把候选 API 从 A 纠正为 B）。
 - **坐标系先打印**：DPI-unaware 进程的 `GetWindowRect` / `GetClientRect` 是逻辑像素，交互桌面屏幕 DC 是物理像素；屏幕抓图 / ROI 乘 `DESKTOPHORZRES / GetSystemMetrics(SM_CXSCREEN)`。客户区 `BitBlt(GetDC(hwnd))` 与窗口矩形同口径。selfcheck 先断言 client 尺寸与 scale，再抓像素。
+- **高完整性目标的输入边界**：目标窗口 High 完整性时，中完整性自动化进程的合成输入被 UIPI 静默丢弃（驱动可能明确报错、也可能无声无息）；截图与状态读取不受影响。症状 = 点击发送成功但页面零变化（可叠加 Invoke 空转）→ 改真人 lane，不要在合成通道上反复重试（zwcad2022-netlock-verifier lane4 许可证缺失对话框：cua 报 UIPI、renthuman 点登录成功）。
 - **证据按 run 命名**：launcher 只覆盖运行副本（exe / dll / state / reg backup），**不 `rmtree` lane 目录**；产物用 `result-<branch>.json` + `<branch>-*.bmp`，不同分支或两次独立进程互不覆盖。
 - **watcher 先起，提示后到**：后台 watcher 先采样 / 等对话框；提示框只列人工步骤；人做完回到提示框提交，事件已被捕获，不要求提交时目标进程仍在后台或前台。
 - **菜单身份看 popup HMENU**：`GetGUIThreadInfo.hwndMenuOwner` 只证明「有菜单」；`EnumThreadWindows` 找可见 `#32768`，`SendMessage(MN_GETHMENU)` + `GetMenuItemID/StringW` 读项集合。负例 = 无匹配助记键不出菜单。
@@ -388,14 +389,42 @@
 - **字段是一次性的、初始化是多轮的**：`InitializeEngine` 在一次 `StartContraption` 里被调用多轮（先看到合并后的组件，随后是拆开的中间态：`0/100`、`100/100`、`20/100`），最后一轮**不等于**生效值——实测 dump 与观测到的力只对得上第一轮。取值前先把每一轮都记下来，再定「哪一轮算数」，不要默认后者覆盖前者。
 - **`Object.Destroy` 下一帧才生效**：「停止后无残留」这类判据必须在**下一个固定步**读；同帧读会得到旧状态（实测 `StopContraption` 同帧 `parts=9`，下一固定步 `parts=0`）。同理，`FindObjectsOfType` 在销毁待决时仍能看到对象。
 
-## 0.16 序列化面探针（wire / 变长头）的四个坑
+## 0.16 序列化面探针（wire / 变长头）的坑
 
-给 `store`/`parse` 这类模板对造差分 lane 时，判据模型错一处整轮就偏，且偏法很有规律（实测：TDLib 面，2026-12）。四个都是**模型错**，不是实现错——先让 `--selftest` 用独立 Python 模型建 wire、逐字段反算 oracle 行，再比第二实现。
+给 `store`/`parse` 这类模板对造差分 lane 时，判据模型错一处整轮就偏，且偏法很有规律（实测：TDLib 面，2026-12）。以下都是**模型错**，不是实现错——先让 `--selftest` 用独立 Python 模型建 wire、逐字段反算 oracle 行，再比第二实现。
 
-- **空容器占位**：空字符串 / 空 vector 的头不是零字节。TL 的字符串头恒占 4 字节（`00000000`）、空 vector 占 4 字节计数，所以「字段全零的默认对象」是 12 或 20 字节。❌ 按「空串 1 字节」建模；✅ 先让 oracle 打默认对象的 `len=` 与 `bytes=`。
+- **零值仍占宽度**：空字符串 / 空 vector 的头、零位 flags word 都不是零字节。TL 的字符串头恒占 4 字节（`00000000`）、空 vector 占 4 字节计数、`BEGIN/END_STORE_FLAGS` 没有 `STORE_FLAG` 也写 `uint32` 0，所以「字段全零的默认对象」是 12 / 20 / 36 字节。❌ 按「空串 1 字节」或「没有 flag 就不写 word」建模；✅ 先让 oracle 打默认对象的 `len=` 与 `bytes=`。
+- **bool 是 int32 形态**：`store(bool)` 写 int32 0/1，`parse(bool)` 是 `fetch_int() != 0`，所以线上 2 / -1 / INT32_MIN 都解析成 true、回写归 1——非规范 wire 的 `restore` 与输入不同但 `ok=1`。❌ 按 1 字节读，或要求非规范 wire 的 restore 逐字节等于输入；✅ 模型里 bool 占 4 字节，restore 用打印字段重建。
 - **短形式只额外消耗对齐量**：短串头那 4 字节里已含 0..3 字节数据，解析器只额外 `check_len((len >> 2) << 2)`，所以截断判定落在**头之后**（实测 8 字节 wire 里声明 5 字节的串 → `errpos=8`，不是 4）。❌ 把「头 + len 字节」当消费量。
-- **宏生成的 flags word，错误位置在 word 之后**：`END_PARSE_FLAGS` 先读完整 word 再 `set_error`，内层 flags 非零时 `errpos` 是「word + 4」（实测 24 而不是 20）。❌ 按 word 起点推位置。✅ 位置以 oracle 输出为准，不推导。
+- **宏生成的 flags word，错误位置在 word 之后**：`END_PARSE_FLAGS` 先读完整 word 再 `set_error`，内层 flags 非零时 `errpos` 是「word + 4」（实测 24 而不是 20）。❌ 按 word 起点推位置。
+- **vector 计数守卫比字节不比元素**：`parse(vector<T>)` 只拒 `left_len() < count`（剩余**字节** vs 元素**个数**），所以 `count=2` + 4 字节会通过守卫、在**元素起点**截断，失败后余下元素读成 0；`0xFFFFFFFF` / `INT32_MAX` 才被守卫清空（`errpos` = count 之后）。❌ 按 `count * sizeof(T)` 推截断位置，或以为小 count 会被守卫拦住；✅ 守卫与元素各留一条 cell。
+- **拒收后成员停在构造默认值**：parse 校验失败时常常**不赋值**就返回，成员仍是构造时的默认值——默认值不一定是 0。实测 `FileType::None` 是枚举最后一项（30），`PhotoSizeSource::Thumbnail` 的非法 file_type 让成员停在 `None`，`restore` 写出 30；该分支还**跳过**了后面的 `thumbnail_type`（`errpos` 停在 raw 之后）。❌ 把被拒字段按 0 打印/建模；✅ 先查成员初始化式（枚举默认常在末项），语料另留一条「拒收后余下字段没读」。
+- **store 内同名局部变量截胡成员**：`BusinessConnectedBot::store` 里声明了 `string location_;` 遮蔽成员：flags 位由**成员**算出，载荷却写**局部空串**——非空 location 只留下位、字节永远为空；parse 把串读进成员，回写保位改写成空串。❌ 只读 flags 计算式就猜载荷来源；✅ 整段读 store 函数体，对「位由成员算 + 载荷同名字段」处单独钉 `st` 和「位 + 空载荷」手写 wire。
+- **构造器参数序 ≠ wire 序**：`PhotoSizeSource::FullLegacy` 的构造器是 `(volume_id, local_id, secret)`，wire 序是 `volume, secret, local`；按 wire 序组装对象会静默写出不同字节（首跑 `st` 长度相同、中段 `4d01…` 与 `de…` 错位才发现）。❌ 拿 `.hpp` 的 store 顺序当构造器实参顺序；✅ 先读 `.h` 的构造器声明按声明喂参，模型另按 store 序建字节。
+- **parse 读得出 ≠ store 写得回**：嵌套 `store` 带 `CHECK`（如 `CHECK(!is_empty())`）时，parse 接受的对象可能无法 serialize——一个空串元素就让 restore 不可写。探针在 restore 前检查并打印 `restore=-`，派生预测写「`restore=-` ⇒ 存在不可写元素」；abort 对走 `--check store <spec>`（spec 不带命令名时探针自己补 `st `），判据 = 两侧 rc 非 0 且 stdout 同空。❌ 对派生对象无条件 `serialize` 取 restore。
 - **版本门只在解析侧**：调用链里真的调了 `version()`（`*Id::parse`、实体解析）才需要带 `version()` 的 wrapper；纯 `store`/`parse` 模板用裸 parser 就能实例化。❌ 见 `version()` 就上 wrapper；✅ 先 `-fsyntax-only` 试裸 parser，失败再加（这正是 `--screen` 步的用途）。
+
+**错误位置与「拒收后的默认值」都以 oracle 输出为准**：`errpos` 与「被拒字段该打印什么」从 oracle 行读，不按源码推。
+
+## 0.17 调试器宿主与监视器纪律（x64dbg/Windows 例）
+
+**GUI 宿主布防暂停目标，headless 只作记录通道**：对运行中进程布断点前先在 GUI 宿主停到系统断点，布防后用独立读接口回读断点表（§1 I18）；headless 宿主的暂停/设断点被拒就换 GUI 宿主或换尺度，不在失效通道上反复重试。模块未加载时断点会静默跳过，先核已加载模块面再判未命中（0 命中写法见 SKILL §5）。
+
+**监视器进程不得死在暂停点上**：循环全程容错（每次调用设超时、异常即吞），暂停处理后必 resume，初次 `run` 超时要重试并回读状态为 RUNNING 才算布防完成。完成判据：杀监视器演练后目标状态可达且为 RUNNING。同一机制已实测复现两次（首版无容错冻目标；初次恢复命令超时崩溃），故升为本节规范而非个案。
+
+**结束会话前先放行，预期目标随会话终结**：结束调试会话会连带终结被调试进程——流程走完、证据落盘、现场备份在手之后再结束，拆场顺序写进轮次记录。
+
+**静态跟链判停线**：调用经运行时填充分发表/XOR 编码指针时，磁盘静态跟链超过三层仍未达调用点即判停：改运行时读表/轨迹定位，或改替代证实（命中序列 + 目标断点未命中 + 静态排除），不无限深挖。
+
+**人点向导只回传原文**：合成输入被合同/窗口形态挡住时，用独立向导进程派发真人点击（步骤写成清单、勾选确认、备注回传弹窗原文，结果写文件回读，不靠口头转述），与 §0.7 真人类 lane 同族、只是派发形态不同；向导须无死线后台启动。完成判据 = 清单全勾 + 结果文件在 + 备注含原文或明确的最终页面状态。
+
+**模块基址双源核对（ListModules 会截断）**：调试器的模块列表回读在模块多的目标上只返回前段（实测约 66 条、按地址截断），靠它取基址会把排在后面的模块全判跳过；基址一律双源——调试器列表 + OS 侧进程模块枚举（如 psapi `EnumProcessModulesEx`）合并，缺哪个补哪个。完成判据 = 两源对本轮目标模块的基址一致（或差值可解释），且枚举计数自证大于 0（空结果先疑自己枚举失败，不判模块未加载）。
+
+**UI 线程上的断点会冻住整个界面**：目标的导入/点击若在 UI 线程同步执行，断点暂停即表现为界面卡死，处理链每多一次往返（读寄存器/读内存/取栈）就多冻数秒——先清残留断点并回读确认只剩本轮点，命中后只取最小集（返回地址 + 关键寄存器）、短超时立即放行，字符串/栈等重读只在单次关键命中取；开工前预告操作员「卡几秒属正常、等自动恢复」。完成判据 = 轮次日志里命中处理耗时可见，且无目标被冻超过 30 秒的记录。
+
+**重试预算耗尽时用挂起首连争布防窗口**：目标行为只重试固定次数（如 5 次连接、数秒内耗尽）时，运行中 attach 来不及布防——先让服务端挂起首连（accept 后不关、挂起数十秒），在挂起期间完成 attach+布点+放行，后续每次重试全程命中。完成判据 = 布防完成时刻（日志）早于首连关闭时刻，且后续每次重试都有命中记录。
+
+**attach 后目标退出先归因时序**：resume 后 TARGET_EXITED 不直接判定反调试——先对齐启动/attach/布防/resume/退出五时刻，短命启动器进程的自然退出与反调试退出用「无断点 attach 对照」区分；未区分前只记现象（进程在 resume 后退出）不记机制（zwcad2022-netlock-verifier F58：AppStarter 附着 resume 后退出，归因未定）。
 
 ## 1. 自证清单
 

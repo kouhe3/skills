@@ -71,4 +71,5 @@
 
 1. **批量记 `blocked`**：一行一条（类 + 第一错误 + 回流条件），出处写普查产物路径；`other` 桶先按探针旗标复筛（见 `difficulty.md`「普查旗标」），别把普查口径的假阻塞写进台账。
 2. **对 `ok` 集做名字级反查**（类名 grep 探针目录）：命中的可能只判了值语义；没命中的才是待建队列。名字级是**上界**——会漏「被别的探针顺带驱动」，也会把注释里的提及算命中，开 lane 前仍要读 `.hpp` 确认。
-3. **队列清空后重跑普查**：上游每天都在动，`ok` 集不是永久集合；重跑同时把新增类并入队列，旧结论按 `过期` 规则处理。
+3. **名字级清零后按出处反查**：对每个 `ok` 类跑 `rg "<Header>.hpp" tools/fixtures`——探针才是 include header 的地方，`tools/*.py` 是仪器、几乎不引用 header。没命中 = 待建队列；命中也要读那条 fixture：header 被 include 只证明模板被实例化，嵌套类型的 wire 还要有语料行真的驱动那条分支（实测：`FormattedDate.hpp` 没进任何 fixture，但 `formatted_text` 的 `22:` 实体行把它的 `store`/`parse` 判了）。收口判据 = 每个 `ok` 类要么有一条直判 lane，要么有一条「嵌套分支被驱动」的出处。实测：按 `tools/*.py` 筛出的 16 个候选，到 round 184 只剩 4 个真的没进 fixture（Birthdate / BusinessConnectedBot / BusinessGreetingMessage / FormattedDate）；3 个在 round 185–186 补判，FormattedDate 由 `22:` 分支驱动，清单清零（另有不在候选里的 StarGiftBackground 顺带补齐）。
+4. **队列清空后重跑普查**：上游每天都在动，`ok` 集不是永久集合；重跑同时把新增类并入队列，旧结论按 `过期` 规则处理。
