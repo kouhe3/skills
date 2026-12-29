@@ -161,7 +161,8 @@
 - **替身先判 arena 指针**：记录型替身把实参写进固定 arena（如 16 KiB A/B 区）时，必须拒绝 `arena == NULL`。A/B 之外的 live / human lane 从不分配 arena，第一次真对话框的症状不是「被吞掉」而是进程 AV（秒级退出，看起来像「没有框」）。自证：注入进程弹一次真框 + 读退出码。
 - **失败注入按返回地址定向**：按 API 名失败会先被同 API 的另一条路径（paint vs drag）消费，症状是「fixture hits=1 却没有框」。hook 里用 `_ReturnAddress()` 只在目标调用点返回失败，并把 `ra_last` 写进结果——它能在不上人手的情况下证实 / 证伪触发点（能把候选 API 从 A 纠正为 B）。
 - **坐标系先打印**：DPI-unaware 进程的 `GetWindowRect` / `GetClientRect` 是逻辑像素，交互桌面屏幕 DC 是物理像素；屏幕抓图 / ROI 乘 `DESKTOPHORZRES / GetSystemMetrics(SM_CXSCREEN)`。客户区 `BitBlt(GetDC(hwnd))` 与窗口矩形同口径。selfcheck 先断言 client 尺寸与 scale，再抓像素。
-- **高完整性目标的输入边界**：目标窗口 High 完整性时，中完整性自动化进程的合成输入被 UIPI 静默丢弃（驱动可能明确报错、也可能无声无息）；截图与状态读取不受影响。症状 = 点击发送成功但页面零变化（可叠加 Invoke 空转）→ 改真人 lane，不要在合成通道上反复重试（zwcad2022-netlock-verifier lane4 许可证缺失对话框：cua 报 UIPI、renthuman 点登录成功）。
+- **高完整性目标的输入边界**：目标窗口 High 完整性时，中完整性自动化进程的合成输入被 UIPI 静默丢弃（驱动可能明确报错、也可能无声无息）；截图与状态读取不受影响。症状 = 点击发送成功但页面零变化（可叠加 Invoke 空转）→ 改真人 lane，不要在合成通道上反复重试（zwcad2022-netlock-verifier）。
+- **GUI 人工向导要抓 stdout 并按退出收口**：用 PowerShell `&` 直接调 GUI 子系统 exe（如 `renthuman.exe`）会立即返回 job（进程仍在运行）；`--result-file` 只落备注（`result_len=0` 不代表没勾选）。用 `Start-Process -PassThru -RedirectStandardOutput/RedirectStandardError`，异步读完两路管道再 `WaitForExit`，以 stdout 的 `status=done / checked_all=1 / checklist="1,1,..."` 判完成（PWAAT F03–F05）。
 - **证据按 run 命名**：launcher 只覆盖运行副本（exe / dll / state / reg backup），**不 `rmtree` lane 目录**；产物用 `result-<branch>.json` + `<branch>-*.bmp`，不同分支或两次独立进程互不覆盖。
 - **watcher 先起，提示后到**：后台 watcher 先采样 / 等对话框；提示框只列人工步骤；人做完回到提示框提交，事件已被捕获，不要求提交时目标进程仍在后台或前台。
 - **菜单身份看 popup HMENU**：`GetGUIThreadInfo.hwndMenuOwner` 只证明「有菜单」；`EnumThreadWindows` 找可见 `#32768`，`SendMessage(MN_GETHMENU)` + `GetMenuItemID/StringW` 读项集合。负例 = 无匹配助记键不出菜单。
@@ -347,8 +348,8 @@
 |---|---|---|
 | 私有类 / 匿名命名空间里的类拿不到 | 符号只在那个 `.cpp` 的 TU 内可见 | 探针 `#include "<被测>.cpp"`，链接加 `-Wl,--allow-multiple-definition`（与已构建静态库里的同名符号共存）；构建命令写进探针文件头 |
 | 随机分支每次采样都一样 | 函数内 `static`（如 `get_default()` 的 op 树）一个进程只构造一次 | **每样本一个新进程**；同进程跑 N 次只证明确定性，不证明分布。要覆盖随机分支集合，样本数 × 分支数一起算 |
-| vector 元素读不对 / 报 `Wrong vector length` | 生成器有两套：`TlFetchBoxed<...>`（带 `0x1cb5c415`）与 `TlFetchVector<...>`（**裸 count、裸元素**） | 构造语料前先读生成代码的 `X::X(TlParser&)`，按它写，不要按 TL 规范猜 |
-| 指纹 / 摘要差几个字节 | 具体类的 `tl_store_unsafe` **只写字段**，构造号在 boxed 外层 | 复刻序列化时先确认「这个 API 写不写 ctor」；差 4 字节 = 多写或漏写构造号 |
+| vector 元素读不对 / 报 `Wrong vector length` | 生成器有两套：boxed 读法（带构造号，如 `0x1cb5c415`）与裸读法（**裸 count、裸元素**） | 构造语料前先读生成代码里该类型的读入函数，按它写，不要按协议规范猜 |
+| 指纹 / 摘要差几个字节 | 具体类的 `store` 实现**只写字段**，构造号在 boxed 外层 | 复刻序列化时先确认「这个 API 写不写 ctor」；差 4 字节 = 多写或漏写构造号 |
 | 库自己的 key 表能加载，我造的另一种 PEM 头却行为不同 | 同一入口（如 `PEM_read_bio_PUBKEY`）接受多种头（SPKI / PKCS#1），真实调用点只用其中一种 | 语料从**真实调用点的常量**（源码里的字符串字面量）取，不按格式规范造 |
 | 文案里的列表格式对不上 | 容器的 `operator<<` 是 `{a, b}` 不是 `[a, b]`，空表是 `{}` | 打印格式先实测一次，再写进另一侧；不要按语言习惯猜 |
 | 两侧行内容相同、整串不等 | C++ `printf` 在 Windows 输出 `\r\n`，Rust/Python 写 `\n` | 比较前统一 `replace("\r\n", "\n")`；与台账文件行尾那类问题不同源，不要混用处置 |
@@ -373,36 +374,37 @@
 - **操作数比较要精确**：数值按打印文本严格相等（`0.5` 不能命中 `0.585`；整数有时打印成 `0.0`、有时 `10`）；文本操作数才用子串。断言取「有序子序列（opcode + 操作数）」+「setter 前立即数」两种形态，每个仪器配一条「改常量必红」的负例。
 - **层级**：IL 断言证明的是「字节码里的常量与调用序」，不是运行行为；公式的数值回归仍只算 L2，运行时才有 L3。
 - **运行时注入口**：在目标程序集里插 hook 时，新增程序集用目标自带的 mscorlib/UnityEngine 编译（`csc -nostdlib -r:<game>/Managed/*.dll`），patcher 只插 `ldarg.0; call`；hook 必须**自持**（`new GameObject` + `DontDestroyOnLoad` + 自己的 MonoBehaviour.Update）——挂在场景对象上的 Update 在场景切换时消失。
-- **入口 hook ≠ 结果 hook**：状态在方法体内才组装时（装配刚体、创建关节），入口读到的还是半成品（实测 `StartContraption` 入口 joints=0）；要读组装结果，在每个 `ret` 前插 hook，并把**指向该 ret 的分支重定向**到插入的第一条指令，否则早退分支会跳过 hook。
+- **入口 hook ≠ 结果 hook**：状态在方法体内才组装时（装配刚体、创建关节），入口读到的还是半成品（实测入口读到 joints=0）；要读组装结果，在每个 `ret` 前插 hook，并把**指向该 ret 的分支重定向**到插入的第一条指令，否则早退分支会跳过 hook。
 - **跨引擎版本的探针复用**：编译器引用玩家**自己的** `Managed/` 程序集，引擎版本不绑编译器（3.5.6 的 gmcs 同一份源码编过 4.1.2f1 与 4.2.1f4 的玩家）；先跑 patcher，`skip <Class::Method> (not in this build)` 是**版本分支信号**，不是通过——按新 IL 调钩子后再判。新增钩子后要重打目标并**同步变异还原用的备份**，否则还原闸会把重打后的产物换回旧版。
-- **被 patch 程序集引用的名字 = hook 程序集名 = 输出文件名**：编译产物叫 `PigProbe_new.dll` 时，patch 后目标引用 `PigProbe_new`，部署成 `PigProbe.dll` 会启动即 `FileNotFoundException`。输出名与部署名一致，不要另起名。
-- **销毁/切场景前先禁用持有引用的组件**：探针销毁预览对象或 `LoadLevel` 时，若某个 manager 仍引用被销毁对象，它的 `Update` 每帧抛 NRE，症状是**所有 `Contraption.Update` 停摆**、日志停在该动作后一行、进程挂着错误对话框。销毁前先 `enabled=false` 关掉引用者；「日志刚好停在某个动作之后」优先怀疑这一类，而不是被测物行为。
+- **被 patch 程序集引用的名字 = hook 程序集名 = 输出文件名**：编译产物叫 `Probe_new.dll` 时，patch 后目标引用 `Probe_new`，部署成 `Probe.dll` 会启动即 `FileNotFoundException`。输出名与部署名一致，不要另起名。
+- **销毁/切场景前先禁用持有引用的组件**：探针销毁预览对象或 `LoadLevel` 时，若某个 manager 仍引用被销毁对象，它的 `Update` 每帧抛 NRE，症状是**被测组件的 `Update` 全部停摆**、日志停在该动作后一行、进程挂着错误对话框。销毁前先 `enabled=false` 关掉引用者；「日志刚好停在某个动作之后」优先怀疑这一类，而不是被测物行为。
 - **无人值守**：目标程序的启动对话框（分辨率/画质）会让自动化卡死。能构建期关就关（Unity 3.x：`PlayerSettings.displayResolutionDialog = ResolutionDialogSetting.Disabled`），不能关就算进每次运行成本；同时 `Application.runInBackground = true`，否则窗口失焦即暂停。
 - **固定步采样**：trace 按 `Time.fixedTime` 变化采（一物理步一样本），`t` 相对起点；按 Update/帧计数采会在高帧率下重复、低帧率下跳步，两个进程对不齐。缺样本按覆盖率判（<98% 记 `UNMEASURED`），不按「缺一即红」。
-- **构造期随机源**：构建会消耗 `UnityEngine.Random` 的实现（气球位置、弹簧长度）必须在构建前固定 seed；否则 load-state 每个进程都不同，A/A 地板无穷大。
+- **构造期随机源**：构建会消耗 `UnityEngine.Random` 的实现（如场景物件的位置、长度）必须在构建前固定 seed；否则 load-state 每个进程都不同，A/A 地板无穷大。要在自己的实现里复现这串流（PRNG 常量 × 消费顺序 × f32 逐操作）见 `lessons/d-layout-constants.md`。
 - **`Time.deltaTime` 通道不作跨运行判据**：游戏的动力件在 Update/FixedUpdate 里乘 `deltaTime`，帧时序一变输入就变（实测同构建重跑 velocity 差 2–5%）；输入改为在固定物理步施加的冲量/力，`deltaTime` 驱动的开关只作定性观察。
 - **一次一进程**：物理/关节这类全局状态，多个用例同进程会互相污染（实测同场景切换两个关节得到互相矛盾的阈值）；配置驱动、每进程只跑一个用例。
 - **要取实参就打在实际调用点**：只插 `ldarg.0` 只能拿 `this`；要拿调用参数（如 `Rigidbody::AddForceAtPosition` 的力向量）就在该 `call` 前把栈顶结果存进新增局部再回压——`stloc temp; ldarg.0; ldloc temp; call Hook; ldloc temp`，栈净变化为 0、原调用照常。不要重实现公式再去比：那是拿自己的复刻校自己的复刻，只有调用点的实参才是游戏的答案。同一方法有多个调用点时按分支语义选（风扇的 rotor 回推分支在前、主线在后，取最后一个）。
-- **返回值钩子要原样回压**：读方法返回值时在每个 `ret` 前插 `stloc tmp; ldarg.0; ldloc tmp; call Hook; ldloc tmp`，并把**指向该 `ret` 的分支重定向**到 `stloc`；`dup` 会把参数顺序弄反，早退分支会绕过钩子。实测力律的速度项就是 `MotorWheel::SpeedInDirection` 的返回值——只有钩计算本身能对上，事后按 `dot(v,right)` 复算会差（该方法还会扣掉碰撞体速度）。
+- **返回值钩子要原样回压**：读方法返回值时在每个 `ret` 前插 `stloc tmp; ldarg.0; ldloc tmp; call Hook; ldloc tmp`，并把**指向该 `ret` 的分支重定向**到 `stloc`；`dup` 会把参数顺序弄反，早退分支会绕过钩子。实测力律的速度项就是某方法返回的值——只有钩计算本身能对上，事后按 `dot(v,right)` 复算会差（该方法还会扣掉碰撞体速度）。
 - **同一步内的多次调用按日志顺序配对**：同一方法会被 `FixedUpdate`（力律）与 `Update`（表现）在**一个固定步**各调一次；只按 `t=` 取最后一条会拿到表现那条。取**力计算之前**写出的那条（解析时顺序扫描、遇 `FORCE` 行才消费），不要按时间戳去重。
 - **被方法体后半段覆盖的字段不能事后读**：`colliderRigidbody` 在力计算**之后**才刷新，在调用点读到的是下一步的值（力实际用的是上一步的）；输入字段若在方法体内被写，就在写之前取值，或改钩计算本身，不要钩结果点。
-- **字段是一次性的、初始化是多轮的**：`InitializeEngine` 在一次 `StartContraption` 里被调用多轮（先看到合并后的组件，随后是拆开的中间态：`0/100`、`100/100`、`20/100`），最后一轮**不等于**生效值——实测 dump 与观测到的力只对得上第一轮。取值前先把每一轮都记下来，再定「哪一轮算数」，不要默认后者覆盖前者。
-- **`Object.Destroy` 下一帧才生效**：「停止后无残留」这类判据必须在**下一个固定步**读；同帧读会得到旧状态（实测 `StopContraption` 同帧 `parts=9`，下一固定步 `parts=0`）。同理，`FindObjectsOfType` 在销毁待决时仍能看到对象。
+- **字段是一次性的、初始化是多轮的**：初始化入口在一次启动调用里会被调用多轮（先看到合并后的组件，随后是拆开的中间态），最后一轮**不等于**生效值——实测 dump 与观测到的力只对得上第一轮。取值前先把每一轮都记下来，再定「哪一轮算数」，不要默认后者覆盖前者。
+- **`Object.Destroy` 下一帧才生效**：「停止后无残留」这类判据必须在**下一个固定步**读；同帧读会得到旧状态（实测停止调用同帧仍数到 9 个部件，下一固定步才是 0）。同理，`FindObjectsOfType` 在销毁待决时仍能看到对象。
 
 ## 0.16 序列化面探针（wire / 变长头）的坑
 
-给 `store`/`parse` 这类模板对造差分 lane 时，判据模型错一处整轮就偏，且偏法很有规律（实测：TDLib 面，2026-12）。以下都是**模型错**，不是实现错——先让 `--selftest` 用独立 Python 模型建 wire、逐字段反算 oracle 行，再比第二实现。
+给 `store`/`parse` 这类模板对造差分 lane 时，判据模型错一处整轮就偏，且偏法很有规律（实测：wire 序列化面，2026-12）。以下都是**模型错**，不是实现错——先让 `--selftest` 用独立 Python 模型建 wire、逐字段反算 oracle 行，再比第二实现。
 
-- **零值仍占宽度**：空字符串 / 空 vector 的头、零位 flags word 都不是零字节。TL 的字符串头恒占 4 字节（`00000000`）、空 vector 占 4 字节计数、`BEGIN/END_STORE_FLAGS` 没有 `STORE_FLAG` 也写 `uint32` 0，所以「字段全零的默认对象」是 12 / 20 / 36 字节。❌ 按「空串 1 字节」或「没有 flag 就不写 word」建模；✅ 先让 oracle 打默认对象的 `len=` 与 `bytes=`。
-- **bool 是 int32 形态**：`store(bool)` 写 int32 0/1，`parse(bool)` 是 `fetch_int() != 0`，所以线上 2 / -1 / INT32_MIN 都解析成 true、回写归 1——非规范 wire 的 `restore` 与输入不同但 `ok=1`。❌ 按 1 字节读，或要求非规范 wire 的 restore 逐字节等于输入；✅ 模型里 bool 占 4 字节，restore 用打印字段重建。
-- **短形式只额外消耗对齐量**：短串头那 4 字节里已含 0..3 字节数据，解析器只额外 `check_len((len >> 2) << 2)`，所以截断判定落在**头之后**（实测 8 字节 wire 里声明 5 字节的串 → `errpos=8`，不是 4）。❌ 把「头 + len 字节」当消费量。
-- **宏生成的 flags word，错误位置在 word 之后**：`END_PARSE_FLAGS` 先读完整 word 再 `set_error`，内层 flags 非零时 `errpos` 是「word + 4」（实测 24 而不是 20）。❌ 按 word 起点推位置。
-- **vector 计数守卫比字节不比元素**：`parse(vector<T>)` 只拒 `left_len() < count`（剩余**字节** vs 元素**个数**），所以 `count=2` + 4 字节会通过守卫、在**元素起点**截断，失败后余下元素读成 0；`0xFFFFFFFF` / `INT32_MAX` 才被守卫清空（`errpos` = count 之后）。❌ 按 `count * sizeof(T)` 推截断位置，或以为小 count 会被守卫拦住；✅ 守卫与元素各留一条 cell。
-- **拒收后成员停在构造默认值**：parse 校验失败时常常**不赋值**就返回，成员仍是构造时的默认值——默认值不一定是 0。实测 `FileType::None` 是枚举最后一项（30），`PhotoSizeSource::Thumbnail` 的非法 file_type 让成员停在 `None`，`restore` 写出 30；该分支还**跳过**了后面的 `thumbnail_type`（`errpos` 停在 raw 之后）。❌ 把被拒字段按 0 打印/建模；✅ 先查成员初始化式（枚举默认常在末项），语料另留一条「拒收后余下字段没读」。
-- **store 内同名局部变量截胡成员**：`BusinessConnectedBot::store` 里声明了 `string location_;` 遮蔽成员：flags 位由**成员**算出，载荷却写**局部空串**——非空 location 只留下位、字节永远为空；parse 把串读进成员，回写保位改写成空串。❌ 只读 flags 计算式就猜载荷来源；✅ 整段读 store 函数体，对「位由成员算 + 载荷同名字段」处单独钉 `st` 和「位 + 空载荷」手写 wire。
-- **构造器参数序 ≠ wire 序**：`PhotoSizeSource::FullLegacy` 的构造器是 `(volume_id, local_id, secret)`，wire 序是 `volume, secret, local`；按 wire 序组装对象会静默写出不同字节（首跑 `st` 长度相同、中段 `4d01…` 与 `de…` 错位才发现）。❌ 拿 `.hpp` 的 store 顺序当构造器实参顺序；✅ 先读 `.h` 的构造器声明按声明喂参，模型另按 store 序建字节。
+- **零值仍占宽度**：空字符串 / 空 vector 的头、零位 flags word 都不是零字节。变长字符串头恒占 4 字节（`00000000`）、空 vector 占 4 字节计数、flags 块没有置位也写 `uint32` 0，所以「字段全零的默认对象」是 12 / 20 / 36 字节。❌ 按「空串 1 字节」或「没有 flag 就不写 word」建模；✅ 先让 oracle 打默认对象的 `len=` 与 `bytes=`。
+- **bool 是 int32 形态**：`store(bool)` 写 int32 0/1，`parse(bool)` 读成 int32 再判 `!= 0`，所以线上 2 / -1 / INT32_MIN 都解析成 true、回写归 1——非规范 wire 的 `restore` 与输入不同但 `ok=1`。❌ 按 1 字节读，或要求非规范 wire 的 restore 逐字节等于输入；✅ 模型里 bool 占 4 字节，restore 用打印字段重建。
+- **短形式只额外消耗对齐量**：短串头那 4 字节里已含 0..3 字节数据，解析器只额外检查对齐后的长度（`(len >> 2) << 2`），所以截断判定落在**头之后**（实测 8 字节 wire 里声明 5 字节的串 → `errpos=8`，不是 4）。❌ 把「头 + len 字节」当消费量。
+- **宏生成的 flags word，错误位置在 word 之后**：flags 块的收尾宏先读完整 word 再记错，内层 flags 非零时 `errpos` 是「word + 4」（实测 24 而不是 20）。❌ 按 word 起点推位置。
+- **vector 计数守卫比字节不比元素**：vector 的读入只拒「剩余**字节** < 元素**个数**」，所以 `count=2` + 4 字节会通过守卫、在**元素起点**截断，失败后余下元素读成 0；`0xFFFFFFFF` / `INT32_MAX` 才被守卫清空（`errpos` = count 之后）。❌ 按 `count * sizeof(T)` 推截断位置，或以为小 count 会被守卫拦住；✅ 守卫与元素各留一条 cell。
+- **拒收后成员停在构造默认值**：parse 校验失败时常常**不赋值**就返回，成员仍是构造时的默认值——默认值不一定是 0。实测某枚举的默认值是最后一项（编号 30）：非法字段被拒后成员停在它、`restore` 写出 30，且该分支还**跳过**了后面的字段（`errpos` 停在 raw 之后）。❌ 把被拒字段按 0 打印/建模；✅ 先查成员初始化式（枚举默认常在末项），语料另留一条「拒收后余下字段没读」。
+- **store 内同名局部变量截胡成员**：某 `store` 里声明了与成员同名的局部变量遮蔽成员：flags 位由**成员**算出，载荷却写**局部空串**——非空值只留下位、字节永远为空；parse 把串读进成员，回写保位改写成空串。❌ 只读 flags 计算式就猜载荷来源；✅ 整段读 store 函数体，对「位由成员算 + 载荷同名字段」处单独钉 `st` 和「位 + 空载荷」手写 wire。
+- **构造器参数序 ≠ wire 序**：某类的构造器参数序是 `(a, b, c)`，wire 序是 `(a, c, b)`；按 wire 序组装对象会静默写出不同字节（首跑 `st` 长度相同、中段字节错位才发现）。❌ 拿 `.hpp` 的 store 顺序当构造器实参顺序；✅ 先读 `.h` 的构造器声明按声明喂参，模型另按 store 序建字节。
 - **parse 读得出 ≠ store 写得回**：嵌套 `store` 带 `CHECK`（如 `CHECK(!is_empty())`）时，parse 接受的对象可能无法 serialize——一个空串元素就让 restore 不可写。探针在 restore 前检查并打印 `restore=-`，派生预测写「`restore=-` ⇒ 存在不可写元素」；abort 对走 `--check store <spec>`（spec 不带命令名时探针自己补 `st `），判据 = 两侧 rc 非 0 且 stdout 同空。❌ 对派生对象无条件 `serialize` 取 restore。
-- **版本门只在解析侧**：调用链里真的调了 `version()`（`*Id::parse`、实体解析）才需要带 `version()` 的 wrapper；纯 `store`/`parse` 模板用裸 parser 就能实例化。❌ 见 `version()` 就上 wrapper；✅ 先 `-fsyntax-only` 试裸 parser，失败再加（这正是 `--screen` 步的用途）。
+- **版本门只在解析侧**：调用链里真的调了 `version()`（某些 id / 实体的解析）才需要带 `version()` 的 wrapper；纯 `store`/`parse` 模板用裸 parser 就能实例化。❌ 见 `version()` 就上 wrapper；✅ 先 `-fsyntax-only` 试裸 parser，失败再加（这正是 `--screen` 步的用途）。
+- **字段值含分隔符会被静默截断**：空格分隔的 `key=value` 行协议里，带空格的名字会被拆成截断的 `name=…` + 孤立 token——不报错、候选仍 VALID，对比金样本才看到表少一条 / 名字短尾巴。名字类字段统一转义（空格→`~`）且**四处对称**：业务层发送、宿主建对象前还原、DUMP 输出再转义、写 canonical 时还原；用真实带空格的名字当正例（PC1.1 F06）。
 
 **错误位置与「拒收后的默认值」都以 oracle 输出为准**：`errpos` 与「被拒字段该打印什么」从 oracle 行读，不按源码推。
 
@@ -424,7 +426,7 @@
 
 **重试预算耗尽时用挂起首连争布防窗口**：目标行为只重试固定次数（如 5 次连接、数秒内耗尽）时，运行中 attach 来不及布防——先让服务端挂起首连（accept 后不关、挂起数十秒），在挂起期间完成 attach+布点+放行，后续每次重试全程命中。完成判据 = 布防完成时刻（日志）早于首连关闭时刻，且后续每次重试都有命中记录。
 
-**attach 后目标退出先归因时序**：resume 后 TARGET_EXITED 不直接判定反调试——先对齐启动/attach/布防/resume/退出五时刻，短命启动器进程的自然退出与反调试退出用「无断点 attach 对照」区分；未区分前只记现象（进程在 resume 后退出）不记机制（zwcad2022-netlock-verifier F58：AppStarter 附着 resume 后退出，归因未定）。
+**attach 后目标退出先归因时序**：resume 后 TARGET_EXITED 不直接判定反调试——先对齐启动/attach/布防/resume/退出五时刻，短命启动器进程的自然退出与反调试退出用「无断点 attach 对照」区分；未区分前只记现象（进程在 resume 后退出）不记机制（zwcad2022-netlock-verifier F58）。
 
 ## 0.18 同导出替换代理（转发记录）与带完整性校验的副本
 
@@ -495,7 +497,7 @@
 
 | I48 | **abort 类判据在 Windows 上要先压 WER** | 「这行会不会 abort」只能每例一进程比「有没有返回」时，`abort()` 走 fast-fail → WerFault，每次等待约 3.7 s；17 例 × 2 侧就能把一条 lane 拖到 100 s+，看起来像卡死。做法：父进程（仪器）先 `SetErrorMode(SEM_FAILCRITICALERRORS\|SEM_NOGPFAULTERRORBOX\|SEM_NOOPENFILEERRORBOX)` 再生子进程，单次 abort 降到约 0.1 s；判据仍是「子进程非零退出」，不比对 abort 文案（两侧运行时不同）。**后果不止慢**：崩溃进程会变成无线程僵尸、**占住自己的 exe**，下一次构建直接报 `拒绝访问 (os error 5)`——所以所有会 spawn abort 的仪器都要加，不是「觉得慢」才加（同一语料补完后 8.3 s → 1.4 s、7.0 s → 0.6 s） | 把 abort 延迟当成被测物挂起；为省时间删掉 abort 例；改比 stderr 的 CHECK 文案；只在一条 lane 加、其余留僵尸 |
 | I49 | **纯函数 lane 的第三重校验：独立公式反算 oracle** | C++ oracle 对 Rust 的两侧相等只证明「两边一样」，不证明 oracle 真在跑文档写的那条算法（探针把输入喂错、调错重载都会让两侧一起错）。做法：仪器里用一段独立的最小实现（Python 十几行：符号扩展 + 掩码、哈希累加、base64 分组）按文档重算每个 case，与 oracle 输出逐条比对；不一致先修探针。附带判据：空输入、边界值单独断言 | 只比两侧就宣布「算法已复刻」；独立实现照抄探针的结构（等于同一份错）；把反算写进产品代码路径 |
-| I50 | **异步契约要串行驱动，不要盲泵事件循环** | promise / callback 接口（`SqliteKeyValueAsync` 一类）的完成顺序**不是提交顺序**：三个 op 的 promise 打印顺序实测是 get→set→erase，盲泵事件循环只能得到不确定的 narration。做法：一次发一个 op，promise 回来再发下一个（串行驱动）；「延迟 flush / 批合 / 并发投递顺序」单列不可判项并写回流条件。代价是耗时 = op 数 × 定时 flush（10 ms），可接受；promise 载荷（字符串/错误）本身就是判据，不要另加「等 1 s 再看状态」 | 用「等一会儿再看」代替等 promise（时序相关判据必抖）；把 promise 合批当实现差异；并发投递后按打印顺序断言 |
+| I50 | **异步契约要串行驱动，不要盲泵事件循环** | promise / callback 接口的完成顺序**不是提交顺序**：三个 op 的 promise 打印顺序实测是 get→set→erase，盲泵事件循环只能得到不确定的 narration。做法：一次发一个 op，promise 回来再发下一个（串行驱动）；「延迟 flush / 批合 / 并发投递顺序」单列不可判项并写回流条件。代价是耗时 = op 数 × 定时 flush（10 ms），可接受；promise 载荷（字符串/错误）本身就是判据，不要另加「等 1 s 再看状态」 | 用「等一会儿再看」代替等 promise（时序相关判据必抖）；把 promise 合批当实现差异；并发投递后按打印顺序断言 |
 | I51 | **wire 往返：用 oracle 自产的字节回灌两侧** | 两侧各自 `store` 再比字节只判写侧；读侧要用**对方写的字节**驱动，否则无 oracle 参与的读侧判据是自说自话 | 判据三件：`st` 逐字节（+ 独立的最小实现重算）、`p` 用 oracle 自己 `st` 出来的字节喂两侧 parser（`link` 阶段）、负路径 `ok=0 errpos=<n>`；`link` 的脚本清理放在 FLOOR **之后**（先删会让 FLOOR 找不到脚本而假红）；派生预测（`st`/`p`/`link`）要计入 `selftest N cells` 的数，别只数手算 cell |
 
 | I52 | **Rust 的 `panic = "abort"` 会把「abort 判据」拖进 WER，连 timeout 也失效** | 带 `panic=abort` 的 profile 里，`assert!`/`panic!` 走 `__fastfail` → WerFault；即使父进程设了 `timeout`，崩溃进程把 stdout/stderr 管道句柄交给 WER，`subprocess.run(capture_output=True)` 会一直等 EOF——实测一条 lane 挂满 600 s 被外部杀掉，还留下锁住自己 exe 的无线程僵尸。C++ 侧的 `SetErrorMode` 只压它自己那半边的 WER（I48）。 | 带 `--check` 的 Rust bin 里装 panic hook：`std::panic::set_hook(Box::new(\|info\| { eprintln!("{info}"); std::process::exit(3); }))`，与 C++ `abort()` 同观感（非零退出、stdout 为空），lane 从 69 s 降到 1.5 s；僵尸占住 exe 导致 `cargo build` 报 `拒绝访问` 时，把 exe `mv` 走即可（`taskkill`/`Stop-Process` 对「状态 Unknown、用户名暂缺」的僵尸无效） |

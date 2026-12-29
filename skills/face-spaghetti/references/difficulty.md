@@ -95,13 +95,13 @@
 **派单的验收口径**：task 里写死「固定语料 + 禁止改语料 + 自证命令（如 `git diff --stat <语料目录>` 为空）+ 撞到判据自相矛盾就回报，不许改判据」。语料随实现推进而变，子代理无权改判据——否则它会用放宽判据的方式「达标」。
 
 
-**虚接口即 seam**：被测类若用纯虚回调接外部依赖（存储、传输、时钟源），写一个内存实现就能驱动它的真实现，不需要 actor 也不需要真文件——`TQueue` 的 `StorageCallback` 让「需要 actor」降级成一条 `TQueueMemoryStorage` 的 lane，`SessionConnection` 的假 `RawConnection` 同理。先看构造函数与虚函数表，再判 `blocked`；判成 `blocked` 的代价是整条 lane 消失。
+**虚接口即 seam**：被测类若用纯虚回调接外部依赖（存储、传输、时钟源），写一个内存实现就能驱动它的真实现，不需要 actor 也不需要真文件——有了内存存储替身，「需要 actor」就降级成一条离线 lane，假传输连接同理。先看构造函数与虚函数表，再判 `blocked`；判成 `blocked` 的代价是整条 lane 消失。
 
-**线程本地 / 事件循环依赖先过四问**：对象用 `SchedulerLocalStorage` / `thread_local` / actor 回调时，虚接口不再是 seam——先答 ① 构造要不要 `Scheduler::instance()` 非空（主线程在 `ConcurrentScheduler::start()` 之后仍是 null，构造直接空指针；整段必须跑在该线程的 guard / actor 里）② 依赖能否预建（库 / 文件 / 对象要先造好，否则 `LOG(FATAL)`）③ 唯一可用的 scheduler id（单线程调度器上只能传 0，默认的 1 不存在）④ 事件循环怎么被唤醒（`loop()` 不会自己再跑，播完异步要 `set_timeout_in` 自唤醒，否则永远看不到完成）。四问答全 = 可判，探针形态固定成「actor 内 + 边界值一律打 `n/a` 行」；缺一项再判 `blocked`，不要用「需要 actor」直接结案——本机实测这类对象全部能离线驱动。
+**线程本地 / 事件循环依赖先过四问**：对象用线程本地存储 / `thread_local` / actor 回调时，虚接口不再是 seam——先答 ① 构造要不要全局调度器单例非空（主线程在调度器启动后仍可能是 null，构造直接空指针；整段必须跑在该线程的 guard / actor 里）② 依赖能否预建（库 / 文件 / 对象要先造好，否则 `LOG(FATAL)`）③ 唯一可用的 scheduler id（单线程调度器上只能传 0，默认的 1 不存在）④ 事件循环怎么被唤醒（`loop()` 不会自己再跑，播完异步要 `set_timeout_in` 自唤醒，否则永远看不到完成）。四问答全 = 可判，探针形态固定成「actor 内 + 边界值一律打 `n/a` 行」；缺一项再判 `blocked`，不要用「需要 actor」直接结案——本机实测这类对象全部能离线驱动。
 
-**两条最便宜的可达性否决**（规划 storer / parser 一类 lane 前各 grep 一次）：① 构造器里有 `set_context(G())` 一类的**上下文 CHECK**——非 actor 即 abort，整个面离线不可达，替身绕不开；② 同名模板**只有声明没有定义**（用即链接失败），没有可判的字节格式。两者都要先跑一行探针再决定 lane 成不成立，并把结论写进覆盖边界。
+**两条最便宜的可达性否决**（规划 storer / parser 一类 lane 前各 grep 一次）：① 构造器里有依赖全局上下文的 **CHECK**——非 actor 即 abort，整个面离线不可达，替身绕不开；② 同名模板**只有声明没有定义**（用即链接失败），没有可判的字节格式。两者都要先跑一行探针再决定 lane 成不成立，并把结论写进覆盖边界。
 
-**模板面再加一道实例化门**：排 storer / parser lane 前跑 20 行 TU + `g++ -fsyntax-only` 实例化 `serialize(X)` / `parse(X, TlParser)`——嵌套类型会把 `context()` 与写死具体类型的签名（`store_background(…, LogEventStorerCalcLength&)`）带进实例化图，顶层干净也可能整份 `blocked`；`blocked` 一律贴编译器原文当触发点。
+**模板面再加一道实例化门**：排 storer / parser lane 前跑 20 行 TU + `g++ -fsyntax-only` 实例化 `serialize(X)` / `parse(X, Parser)`——嵌套类型会把 `context()` 与写死具体类型的签名带进实例化图，顶层干净也可能整份 `blocked`；`blocked` 一律贴编译器原文当触发点。
 
 **普查旗标必须与探针一致。** `--screen` 一类一次一 TU 的普查常比真探针少旗标（典型：`-fno-access-control`）；protected/private 报错是普查口径的**假阻塞**，先把 `other` 桶按探针旗标复筛，再记 `blocked`。`ok` 只说模板能实例化，不说能造输入——写探针前仍要读 `.hpp` 的构造 / 访问路径。
 
