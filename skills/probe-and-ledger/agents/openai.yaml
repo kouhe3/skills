@@ -1,0 +1,3 @@
+interface:
+  display_name: "Probe and Ledger"
+  short_description: "Evidence-first gate and ledger loop for spaghetti codebases"

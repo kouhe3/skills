@@ -380,7 +380,7 @@
 - **销毁/切场景前先禁用持有引用的组件**：探针销毁预览对象或 `LoadLevel` 时，若某个 manager 仍引用被销毁对象，它的 `Update` 每帧抛 NRE，症状是**被测组件的 `Update` 全部停摆**、日志停在该动作后一行、进程挂着错误对话框。销毁前先 `enabled=false` 关掉引用者；「日志刚好停在某个动作之后」优先怀疑这一类，而不是被测物行为。
 - **无人值守**：目标程序的启动对话框（分辨率/画质）会让自动化卡死。能构建期关就关（Unity 3.x：`PlayerSettings.displayResolutionDialog = ResolutionDialogSetting.Disabled`），不能关就算进每次运行成本；同时 `Application.runInBackground = true`，否则窗口失焦即暂停。
 - **固定步采样**：trace 按 `Time.fixedTime` 变化采（一物理步一样本），`t` 相对起点；按 Update/帧计数采会在高帧率下重复、低帧率下跳步，两个进程对不齐。缺样本按覆盖率判（<98% 记 `UNMEASURED`），不按「缺一即红」。
-- **构造期随机源**：构建会消耗 `UnityEngine.Random` 的实现（如场景物件的位置、长度）必须在构建前固定 seed；否则 load-state 每个进程都不同，A/A 地板无穷大。要在自己的实现里复现这串流（PRNG 常量 × 消费顺序 × f32 逐操作）见 `lessons/d-layout-constants.md`。
+- **构造期 / 进场景期随机源**：构建会消耗 `UnityEngine.Random` 的实现（如场景物件的位置、长度）必须在构建前固定 seed；进入场景时也会消耗（主菜单预览物件由未播种 `Random` 洗牌），它在 oracle 里与目标同场交互，会让两次独立录制的目标 trace 从 e-4 差放大到 0.1——探针在**首场景加载前**设 `Random.seed` 并打 `MENUSEED` 行，钉死 A/A。只钉 seed 仍不等于跨实现地板为 0（solver 顺序依赖 actor 分配历史，见 `lessons/a-criteria.md`「同 seed A/A 逐位一致」行）；随机流复现见 `lessons/d-layout-constants.md`。
 - **`Time.deltaTime` 通道不作跨运行判据**：游戏的动力件在 Update/FixedUpdate 里乘 `deltaTime`，帧时序一变输入就变（实测同构建重跑 velocity 差 2–5%）；输入改为在固定物理步施加的冲量/力，`deltaTime` 驱动的开关只作定性观察。
 - **一次一进程**：物理/关节这类全局状态，多个用例同进程会互相污染（实测同场景切换两个关节得到互相矛盾的阈值）；配置驱动、每进程只跑一个用例。
 - **要取实参就打在实际调用点**：只插 `ldarg.0` 只能拿 `this`；要拿调用参数（如 `Rigidbody::AddForceAtPosition` 的力向量）就在该 `call` 前把栈顶结果存进新增局部再回压——`stloc temp; ldarg.0; ldloc temp; call Hook; ldloc temp`，栈净变化为 0、原调用照常。不要重实现公式再去比：那是拿自己的复刻校自己的复刻，只有调用点的实参才是游戏的答案。同一方法有多个调用点时按分支语义选（风扇的 rotor 回推分支在前、主线在后，取最后一个）。

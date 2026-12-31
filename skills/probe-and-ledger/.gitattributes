@@ -1,0 +1,2 @@
+# All text is LF: blob and worktree share one shape. A Windows editor that writes CRLF still diffs against LF without a whole-file change.
+* text=auto eol=lf
